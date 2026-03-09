@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Pac-Man Arcade</title>
+
+<style>
+
+body{
+background:black;
+display:flex;
+justify-content:center;
+align-items:center;
+height:100vh;
+margin:0;
+font-family:Arial;
+}
+
+canvas{
+background:black;
+border:3px solid #00f;
+}
+
+#hud{
+position:absolute;
+top:10px;
+left:10px;
+color:yellow;
+font-size:18px;
+}
+
+#overlay{
+position:absolute;
+top:0;
+left:0;
+width:100%;
+height:100%;
+background:rgba(0,0,0,0.85);
+display:flex;
+justify-content:center;
+align-items:center;
+flex-direction:column;
+color:yellow;
+font-size:32px;
+}
+
+button{
+padding:10px 25px;
+font-size:20px;
+margin-top:20px;
+cursor:pointer;
+}
+
+</style>
+</head>
+<body>
+
+<div id="hud"></div>
+
+<div id="overlay">
+<div id="msg">PAC-MAN</div>
+<button onclick="startGame()">Start</button>
+</div>
+
+<canvas id="game" width="420" height="420"></canvas>
+
+<script>
+
+const canvas = document.getElementById("game")
+const ctx = canvas.getContext("2d")
+
+const hud = document.getElementById("hud")
+const overlay = document.getElementById("overlay")
+const msg = document.getElementById("msg")
+
+const tile = 20
+
+let score = 0
+let lives = 3
+let highscore = localStorage.getItem("pacHigh") || 0
+
+let running = false
+let loop
+
+let power = false
+let powerTimer = 0
+
+let fruit = null
+
+const mapTemplate = [
+
+"1111111111111111111",
+"1000000001000000001",
+"1011111101011111101",
+"1020000000000000201",
+"1010111111111101011",
+"1000100000000100001",
+"1110101111110101111",
+"0000101000000100000",
+"1110101011101110111",
+"1000000010000000001",
+"1011111010111111101",
+"1020000000000000201",
+"1111111111111111111"
+
+]
+
+let map
+
+const pacman = {
+x:9,
+y:9,
+dx:0,
+dy:0,
+mouth:0
+}
+
+const ghosts = [
+
+{name:"blinky",x:9,y:5,color:"red"},
+{name:"pinky",x:8,y:6,color:"pink"},
+{name:"inky",x:10,y:6,color:"cyan"},
+{name:"clyde",x:9,y:6,color:"orange"}
+
+]
+
+function resetMap(){
+
+map = mapTemplate.slice()
+
+}
+
+function drawMap(){
+
+for(let y=0;y<map.length;y++){
+
+for(let x=0;x<map[y].length;x++){
+
+let t = map[y][x]
+
+if(t==="1"){
+
+ctx.fillStyle="#001aff"
+ctx.fillRect(x*tile,y*tile,tile,tile)
+
+}
+
+if(t==="0"){
+
+ctx.fillStyle="white"
+ctx.beginPath()
+ctx.arc(x*tile+10,y*tile+10,3,0,Math.PI*2)
+ctx.fill()
+
+}
+
+if(t==="2"){
+
+ctx.fillStyle="lime"
+ctx.beginPath()
+ctx.arc(x*tile+10,y*tile+10,6,0,Math.PI*2)
+ctx.fill()
+
+}
+
+}
+
+}
+
+}
+
+function drawPacman(){
+
+ctx.fillStyle="yellow"
+
+let a = pacman.mouth ? 0.25 : 0
+
+ctx.beginPath()
+ctx.arc(pacman.x*tile+10,pacman.y*tile+10,9,a*Math.PI,(2-a)*Math.PI)
+ctx.lineTo(pacman.x*tile+10,pacman.y*tile+10)
+ctx.fill()
+
+pacman.mouth = !pacman.mouth
+
+}
+
+function drawGhost(g){
+
+let color = g.color
+
+if(power){
+
+if(powerTimer<20 && powerTimer%4<2){
+
+color="white"
+
+}else{
+
+color="blue"
+
+}
+
+}
+
+ctx.fillStyle=color
+
+ctx.beginPath()
+ctx.arc(g.x*tile+10,g.y*tile+10,9,0,Math.PI*2)
+ctx.fill()
+
+}
+
+function drawFruit(){
+
+if(!fruit)return
+
+ctx.fillStyle="red"
+
+ctx.beginPath()
+ctx.arc(fruit.x*tile+10,fruit.y*tile+10,7,0,Math.PI*2)
+ctx.fill()
+
+}
+
+function movePacman(){
+
+let nx = pacman.x + pacman.dx
+let ny = pacman.y + pacman.dy
+
+if(nx<0) nx=18
+if(nx>18) nx=0
+
+if(map[ny][nx]!="1"){
+
+pacman.x = nx
+pacman.y = ny
+
+}
+
+}
+
+function moveGhost(g){
+
+let dirs=[[1,0],[-1,0],[0,1],[0,-1]]
+
+let best = dirs[Math.floor(Math.random()*dirs.length)]
+let dist = 999
+
+dirs.forEach(d=>{
+
+let nx=g.x+d[0]
+let ny=g.y+d[1]
+
+if(map[ny] && map[ny][nx]!="1"){
+
+let d2=Math.hypot(pacman.x-nx,pacman.y-ny)
+
+if(power) d2*=-1
+
+if(d2<dist){
+
+dist=d2
+best=d
+
+}
+
+}
+
+})
+
+g.x+=best[0]
+g.y+=best[1]
+
+}
+
+function eat(){
+
+let t = map[pacman.y][pacman.x]
+
+if(t==="0"){
+
+score+=10
+
+map[pacman.y]=map[pacman.y].substring(0,pacman.x)+" "+map[pacman.y].substring(pacman.x+1)
+
+}
+
+if(t==="2"){
+
+power=true
+powerTimer=80
+score+=50
+
+map[pacman.y]=map[pacman.y].substring(0,pacman.x)+" "+map[pacman.y].substring(pacman.x+1)
+
+}
+
+if(fruit && fruit.x===pacman.x && fruit.y===pacman.y){
+
+score+=500
+fruit=null
+
+}
+
+}
+
+function spawnFruit(){
+
+if(score>300 && !fruit){
+
+fruit={x:9,y:7}
+
+}
+
+}
+
+function checkGhost(){
+
+ghosts.forEach(g=>{
+
+if(g.x===pacman.x && g.y===pacman.y){
+
+if(power){
+
+score+=200
+g.x=9
+g.y=6
+
+}else{
+
+lives--
+
+if(lives<=0){
+
+endGame("Game Over")
+
+}else{
+
+pacman.x=9
+pacman.y=9
+
+}
+
+}
+
+}
+
+})
+
+}
+
+function checkWin(){
+
+let left = map.some(r=>r.includes("0")||r.includes("2"))
+
+if(!left){
+
+endGame("Você venceu!")
+
+}
+
+}
+
+function update(){
+
+if(!running)return
+
+ctx.clearRect(0,0,canvas.width,canvas.height)
+
+drawMap()
+
+movePacman()
+
+ghosts.forEach(moveGhost)
+
+eat()
+
+spawnFruit()
+
+checkGhost()
+
+checkWin()
+
+drawPacman()
+
+ghosts.forEach(drawGhost)
+
+drawFruit()
+
+if(power){
+
+powerTimer--
+
+if(powerTimer<=0) power=false
+
+}
+
+if(score>highscore){
+
+highscore=score
+localStorage.setItem("pacHigh",score)
+
+}
+
+hud.innerText=`Score: ${score}  Lives: ${lives}  Recorde: ${highscore}`
+
+}
+
+function startGame(){
+
+overlay.style.display="none"
+
+score=0
+lives=3
+
+resetMap()
+
+pacman.x=9
+pacman.y=9
+pacman.dx=0
+pacman.dy=0
+
+running=true
+
+clearInterval(loop)
+loop=setInterval(update,120)
+
+}
+
+function endGame(t){
+
+running=false
+
+clearInterval(loop)
+
+msg.innerText=t
+
+overlay.style.display="flex"
+
+}
+
+document.addEventListener("keydown",e=>{
+
+if(e.key==="ArrowUp"){pacman.dx=0;pacman.dy=-1}
+if(e.key==="ArrowDown"){pacman.dx=0;pacman.dy=1}
+if(e.key==="ArrowLeft"){pacman.dx=-1;pacman.dy=0}
+if(e.key==="ArrowRight"){pacman.dx=1;pacman.dy=0}
+
+})
+
+</script>
+
+</body>
+</html>
